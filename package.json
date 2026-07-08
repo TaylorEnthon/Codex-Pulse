@@ -1,0 +1,17 @@
+{
+  "name": "codex-pulse",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc && node scripts/copy-assets.mjs",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "dev": "npm run build && electron ."
+  },
+  "devDependencies": {
+    "electron": "^31.7.7",
+    "typescript": "^5.5.4"
+  }
+}
