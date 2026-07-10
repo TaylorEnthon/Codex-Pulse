@@ -140,9 +140,20 @@ button {
 }
 
 .footer {
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 6px;
   padding: 10px 12px 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.footer span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.footer b {
+  color: #737c86;
+  font-weight: 500;
 }
 
 .footer strong {

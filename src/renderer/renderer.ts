@@ -11,6 +11,9 @@ void boot();
 
 async function boot(): Promise<void> {
   render();
+  const settings = await window.codexPulse.getSettings();
+  collapsed = settings.collapsed;
+  alwaysOnTop = settings.alwaysOnTop;
   window.codexPulse.onUsageUpdate((next) => {
     snapshot = next;
     refreshing = false;
@@ -58,9 +61,9 @@ function renderBody(value: CodexUsageSnapshot): string {
   return `
     <main class="quota-list">${windows}</main>
     <footer class="footer">
-      <span>更新时间 ${escapeHtml(formatTime(value.fetchedAt))}</span>
-      <span>数据状态: ${escapeHtml(statusText(value.status))}${value.usingCache ? " / 缓存" : ""}</span>
-      <span>来源: ${value.source === "mock" ? "Mock 预览" : escapeHtml(value.source)}</span>
+      <span><b>Data Source</b>${value.source === "mock" ? "Mock Preview / Demo Data" : escapeHtml(value.source)}</span>
+      <span><b>Last Update</b>${escapeHtml(formatTime(value.fetchedAt))}</span>
+      <span><b>Status</b>${escapeHtml(statusText(value.status))}${value.usingCache ? " / 缓存" : ""}</span>
       ${value.errorMessage ? `<strong>${escapeHtml(value.errorMessage)}</strong>` : ""}
     </footer>
   `;
@@ -103,6 +106,7 @@ document.addEventListener("click", (event) => {
   if (action === "close") void window.codexPulse.close();
   if (action === "collapse") {
     collapsed = !collapsed;
+    void window.codexPulse.setCollapsed(collapsed);
     render();
   }
 });

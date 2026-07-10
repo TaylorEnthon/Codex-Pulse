@@ -1,20 +1,36 @@
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, Tray } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { AppSettings } from "../shared/app-settings.js";
+import { loadSettings, saveSettings } from "./settings-storage.js";
+import { createTrayTemplate } from "./tray-menu.js";
 import { UsageController } from "./usage-controller.js";
 import { MockUsageProvider } from "./usage-provider.js";
+import { resolveWindowBounds } from "./window-state.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const controller = new UsageController(new MockUsageProvider());
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
 let mainWindow: BrowserWindow | undefined;
 let tray: Tray | undefined;
 let refreshTimer: NodeJS.Timeout | undefined;
 let isQuitting = false;
+let settings: AppSettings;
+const windowSize = { width: 336, height: 390 };
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (!hasSingleInstanceLock) {
+    app.quit();
+    return;
+  }
+  settings = await loadSettings(app.getPath("userData"));
   createWindow();
   createTray();
   scheduleRefresh();
+});
+
+app.on("second-instance", () => {
+  showWindow();
 });
 
 app.on("window-all-closed", () => {
@@ -22,22 +38,30 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  isQuitting = true;
   if (refreshTimer) clearTimeout(refreshTimer);
+  tray?.destroy();
+  ipcMain.removeHandler("usage:get");
+  ipcMain.removeHandler("usage:refresh");
+  ipcMain.removeHandler("settings:get");
+  ipcMain.removeHandler("settings:setCollapsed");
+  ipcMain.removeHandler("window:minimize");
+  ipcMain.removeHandler("window:hide");
+  ipcMain.removeHandler("window:close");
+  ipcMain.removeHandler("window:toggleAlwaysOnTop");
 });
 
 function createWindow(): void {
-  const size = { width: 336, height: 390 };
   const workArea = screen.getPrimaryDisplay().workArea;
+  const bounds = resolveWindowBounds(settings, workArea, windowSize);
 
   mainWindow = new BrowserWindow({
-    ...size,
-    x: workArea.x + workArea.width - size.width - 18,
-    y: workArea.y + workArea.height - size.height - 18,
+    ...bounds,
     frame: false,
     resizable: false,
     maximizable: false,
     fullscreenable: false,
-    alwaysOnTop: true,
+    alwaysOnTop: settings.alwaysOnTop,
     skipTaskbar: false,
     transparent: true,
     backgroundColor: "#00000000",
@@ -50,34 +74,46 @@ function createWindow(): void {
   });
 
   mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
+  mainWindow.on("move", () => saveWindowPosition());
   mainWindow.on("close", (event) => {
     if (!isQuitting) {
       event.preventDefault();
       mainWindow?.hide();
     }
   });
+  mainWindow.on("closed", () => {
+    mainWindow = undefined;
+  });
 }
 
 function createTray(): void {
+  if (tray) return;
   tray = new Tray(nativeImage.createFromDataURL(trayIconDataUrl));
   tray.setToolTip("Codex Pulse Desktop");
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: "显示悬浮窗", click: () => mainWindow?.show() },
-    { label: "手动刷新", click: () => pushRefresh() },
-    { type: "separator" },
-    { label: "退出", click: () => { isQuitting = true; app.quit(); } }
-  ]));
-  tray.on("click", () => mainWindow?.show());
+  tray.setContextMenu(Menu.buildFromTemplate(createTrayTemplate({
+    open: showWindow,
+    refresh: () => { void pushRefresh(); },
+    quit: quitApp
+  })));
+  tray.on("click", showWindow);
 }
 
 ipcMain.handle("usage:get", () => controller.current);
 ipcMain.handle("usage:refresh", () => pushRefresh());
+ipcMain.handle("settings:get", () => settings);
+ipcMain.handle("settings:setCollapsed", (_event, collapsed: boolean) => {
+  settings = { ...settings, collapsed };
+  void saveSettings(app.getPath("userData"), settings);
+  return settings;
+});
 ipcMain.handle("window:minimize", () => mainWindow?.minimize());
 ipcMain.handle("window:hide", () => mainWindow?.hide());
 ipcMain.handle("window:close", () => mainWindow?.hide());
 ipcMain.handle("window:toggleAlwaysOnTop", () => {
   const enabled = !mainWindow?.isAlwaysOnTop();
   mainWindow?.setAlwaysOnTop(enabled);
+  settings = { ...settings, alwaysOnTop: enabled };
+  void saveSettings(app.getPath("userData"), settings);
   return enabled;
 });
 
@@ -93,6 +129,24 @@ function scheduleRefresh(): void {
   refreshTimer = setTimeout(() => {
     void pushRefresh();
   }, controller.nextRetryMs);
+}
+
+function showWindow(): void {
+  if (!mainWindow) createWindow();
+  mainWindow?.show();
+  mainWindow?.focus();
+}
+
+function quitApp(): void {
+  isQuitting = true;
+  app.quit();
+}
+
+function saveWindowPosition(): void {
+  const bounds = mainWindow?.getBounds();
+  if (!bounds) return;
+  settings = { ...settings, windowPosition: { x: bounds.x, y: bounds.y } };
+  void saveSettings(app.getPath("userData"), settings);
 }
 
 const trayIconDataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAIklEQVR42mNk+M9Qz0AEYBxVSF+gGnAwMDAw0A0YGBgAAP//AwB6QgIR8e7tVAAAAABJRU5ErkJggg==";
