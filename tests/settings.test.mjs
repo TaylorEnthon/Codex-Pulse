@@ -13,12 +13,22 @@ test("loads default settings when no settings file exists", async () => {
   assert.deepEqual(await loadSettings(dir), defaultSettings);
 });
 
+test("normalizes refresh interval settings", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "codex-pulse-settings-"));
+  await writeFile(path.join(dir, "settings.json"), JSON.stringify({ refreshIntervalMinutes: 15 }));
+  assert.equal((await loadSettings(dir)).refreshIntervalMinutes, 15);
+
+  await writeFile(path.join(dir, "settings.json"), JSON.stringify({ refreshIntervalMinutes: 2 }));
+  assert.equal((await loadSettings(dir)).refreshIntervalMinutes, defaultSettings.refreshIntervalMinutes);
+});
+
 test("saves and loads only UI settings", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "codex-pulse-settings-"));
   const settings = {
     windowPosition: { x: 30, y: 40 },
     alwaysOnTop: false,
-    collapsed: true
+    collapsed: true,
+    refreshIntervalMinutes: 30
   };
 
   await saveSettings(dir, settings);

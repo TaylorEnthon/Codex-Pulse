@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, Tray } from "el
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AppSettings } from "../shared/app-settings.js";
+import { applySettingsPatch, nextRefreshDelayMs, SettingsPatch } from "./settings-actions.js";
 import { loadSettings, saveSettings } from "./settings-storage.js";
 import { createTrayTemplate } from "./tray-menu.js";
 import { UsageController } from "./usage-controller.js";
@@ -44,7 +45,7 @@ app.on("before-quit", () => {
   ipcMain.removeHandler("usage:get");
   ipcMain.removeHandler("usage:refresh");
   ipcMain.removeHandler("settings:get");
-  ipcMain.removeHandler("settings:setCollapsed");
+  ipcMain.removeHandler("settings:update");
   ipcMain.removeHandler("window:minimize");
   ipcMain.removeHandler("window:hide");
   ipcMain.removeHandler("window:close");
@@ -101,9 +102,13 @@ function createTray(): void {
 ipcMain.handle("usage:get", () => controller.current);
 ipcMain.handle("usage:refresh", () => pushRefresh());
 ipcMain.handle("settings:get", () => settings);
-ipcMain.handle("settings:setCollapsed", (_event, collapsed: boolean) => {
-  settings = { ...settings, collapsed };
+ipcMain.handle("settings:update", (_event, patch: SettingsPatch) => {
+  const previousInterval = settings.refreshIntervalMinutes;
+  settings = applySettingsPatch(settings, patch);
+  mainWindow?.setAlwaysOnTop(settings.alwaysOnTop);
   void saveSettings(app.getPath("userData"), settings);
+  mainWindow?.webContents.send("settings:update", settings);
+  if (settings.refreshIntervalMinutes !== previousInterval) scheduleRefresh();
   return settings;
 });
 ipcMain.handle("window:minimize", () => mainWindow?.minimize());
@@ -111,9 +116,10 @@ ipcMain.handle("window:hide", () => mainWindow?.hide());
 ipcMain.handle("window:close", () => mainWindow?.hide());
 ipcMain.handle("window:toggleAlwaysOnTop", () => {
   const enabled = !mainWindow?.isAlwaysOnTop();
-  mainWindow?.setAlwaysOnTop(enabled);
-  settings = { ...settings, alwaysOnTop: enabled };
+  settings = applySettingsPatch(settings, { alwaysOnTop: enabled });
+  mainWindow?.setAlwaysOnTop(settings.alwaysOnTop);
   void saveSettings(app.getPath("userData"), settings);
+  mainWindow?.webContents.send("settings:update", settings);
   return enabled;
 });
 
@@ -128,7 +134,7 @@ function scheduleRefresh(): void {
   if (refreshTimer) clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
     void pushRefresh();
-  }, controller.nextRetryMs);
+  }, nextRefreshDelayMs(controller.nextRetryMs, settings));
 }
 
 function showWindow(): void {

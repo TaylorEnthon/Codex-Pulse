@@ -5,11 +5,16 @@ export interface AppSettings {
   };
   alwaysOnTop: boolean;
   collapsed: boolean;
+  refreshIntervalMinutes: RefreshIntervalMinutes;
 }
+
+export type RefreshIntervalMinutes = 1 | 5 | 15 | 30;
+export const refreshIntervalOptions: RefreshIntervalMinutes[] = [1, 5, 15, 30];
 
 export const defaultSettings: AppSettings = {
   alwaysOnTop: true,
-  collapsed: false
+  collapsed: false,
+  refreshIntervalMinutes: 5
 };
 
 export function normalizeSettings(value: unknown): AppSettings {
@@ -22,10 +27,17 @@ export function normalizeSettings(value: unknown): AppSettings {
     : undefined;
 
   return {
-    windowPosition: position,
+    ...(position ? { windowPosition: position } : {}),
     alwaysOnTop: typeof value.alwaysOnTop === "boolean" ? value.alwaysOnTop : defaultSettings.alwaysOnTop,
-    collapsed: typeof value.collapsed === "boolean" ? value.collapsed : defaultSettings.collapsed
+    collapsed: typeof value.collapsed === "boolean" ? value.collapsed : defaultSettings.collapsed,
+    refreshIntervalMinutes: isRefreshInterval(value.refreshIntervalMinutes)
+      ? value.refreshIntervalMinutes
+      : defaultSettings.refreshIntervalMinutes
   };
+}
+
+export function isRefreshInterval(value: unknown): value is RefreshIntervalMinutes {
+  return typeof value === "number" && refreshIntervalOptions.includes(value as RefreshIntervalMinutes);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

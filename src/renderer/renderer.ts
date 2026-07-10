@@ -1,9 +1,11 @@
-import { CodexUsageSnapshot, formatRelativeReset, formatTime, UsageWindow } from "../shared/usage-model.js";
+import { AppSettings, defaultSettings, isRefreshInterval } from "../shared/app-settings.js";
+import { CodexUsageSnapshot } from "../shared/usage-model.js";
+import { AppView, renderAppHtml } from "./view.js";
 
 let snapshot: CodexUsageSnapshot = { status: "loading", source: "mock", windows: [] };
-let collapsed = false;
+let settings: AppSettings = defaultSettings;
 let refreshing = false;
-let alwaysOnTop = true;
+let view: AppView = "main";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 
@@ -11,9 +13,11 @@ void boot();
 
 async function boot(): Promise<void> {
   render();
-  const settings = await window.codexPulse.getSettings();
-  collapsed = settings.collapsed;
-  alwaysOnTop = settings.alwaysOnTop;
+  settings = await window.codexPulse.getSettings();
+  window.codexPulse.onSettingsUpdate((next) => {
+    settings = next;
+    render();
+  });
   window.codexPulse.onUsageUpdate((next) => {
     snapshot = next;
     refreshing = false;
@@ -35,61 +39,7 @@ async function refresh(): Promise<void> {
 
 function render(): void {
   if (!app) return;
-  app.innerHTML = `
-    <header class="titlebar">
-      <div>
-        <h1>Codex Pulse</h1>
-        <span class="status status-${snapshot.status}">● ${statusText(snapshot.status)}</span>
-      </div>
-      <nav>
-        <button data-action="refresh" title="刷新" aria-label="刷新">${refreshing ? "…" : "↻"}</button>
-        <button data-action="pin" title="置顶" aria-label="置顶">${alwaysOnTop ? "◆" : "◇"}</button>
-        <button data-action="minimize" title="最小化" aria-label="最小化">−</button>
-        <button data-action="collapse" title="折叠" aria-label="折叠">${collapsed ? "▣" : "▢"}</button>
-        <button data-action="close" title="隐藏" aria-label="隐藏">×</button>
-      </nav>
-    </header>
-    ${collapsed ? "" : renderBody(snapshot)}
-  `;
-}
-
-function renderBody(value: CodexUsageSnapshot): string {
-  const windows = value.windows.length > 0
-    ? value.windows.map(renderWindow).join("")
-    : `<p class="empty">${value.status === "loading" ? "正在获取用量..." : "暂无可显示额度窗口"}</p>`;
-
-  return `
-    <main class="quota-list">${windows}</main>
-    <footer class="footer">
-      <span><b>Data Source</b>${value.source === "mock" ? "Mock Preview / Demo Data" : escapeHtml(value.source)}</span>
-      <span><b>Last Update</b>${escapeHtml(formatTime(value.fetchedAt))}</span>
-      <span><b>Status</b>${escapeHtml(statusText(value.status))}${value.usingCache ? " / 缓存" : ""}</span>
-      ${value.errorMessage ? `<strong>${escapeHtml(value.errorMessage)}</strong>` : ""}
-    </footer>
-  `;
-}
-
-function renderWindow(window: UsageWindow): string {
-  const percent = window.remainingPercent;
-  const hasPercent = typeof percent === "number";
-  const tone = !hasPercent ? "neutral" : percent <= 10 ? "danger" : percent <= 30 ? "warn" : "ok";
-  const usage = typeof window.used === "number" && typeof window.limit === "number"
-    ? `已用 ${window.used}/${window.limit}`
-    : "使用量未知";
-
-  return `
-    <article class="quota tone-${tone}">
-      <div class="quota-head">
-        <h2>${escapeHtml(window.label)}</h2>
-        <strong>${hasPercent ? `剩余 ${percent}%` : "不可用"}</strong>
-      </div>
-      <div class="meter"><span style="width:${hasPercent ? percent : 0}%"></span></div>
-      <div class="quota-meta">
-        <span>${escapeHtml(usage)}</span>
-        <span>${escapeHtml(formatRelativeReset(window.resetAt))}</span>
-      </div>
-    </article>
-  `;
+  app.innerHTML = renderAppHtml({ snapshot, settings, refreshing, view });
 }
 
 document.addEventListener("click", (event) => {
@@ -98,33 +48,32 @@ document.addEventListener("click", (event) => {
   if (!action) return;
 
   if (action === "refresh") void refresh();
-  if (action === "pin") void window.codexPulse.toggleAlwaysOnTop().then((enabled) => {
-    alwaysOnTop = enabled;
+  if (action === "settings") {
+    view = "settings";
     render();
-  });
+  }
+  if (action === "back") {
+    view = "main";
+    render();
+  }
   if (action === "minimize") void window.codexPulse.minimize();
   if (action === "close") void window.codexPulse.close();
-  if (action === "collapse") {
-    collapsed = !collapsed;
-    void window.codexPulse.setCollapsed(collapsed);
-    render();
+});
+
+document.addEventListener("change", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
+
+  const setting = target.dataset.setting;
+  if (setting === "alwaysOnTop" && target instanceof HTMLInputElement) void updateSettings({ alwaysOnTop: target.checked });
+  if (setting === "collapsed" && target instanceof HTMLInputElement) void updateSettings({ collapsed: target.checked });
+  if (setting === "refreshIntervalMinutes") {
+    const minutes = Number(target.value);
+    if (isRefreshInterval(minutes)) void updateSettings({ refreshIntervalMinutes: minutes });
   }
 });
 
-function statusText(status: CodexUsageSnapshot["status"]): string {
-  return {
-    loading: "获取中",
-    ready: "已连接",
-    stale: "数据过期",
-    error: "获取失败"
-  }[status];
-}
-
-function escapeHtml(value: unknown): string {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll("\"", "&quot;")
-    .replaceAll("'", "&#039;");
+async function updateSettings(patch: Partial<AppSettings>): Promise<void> {
+  settings = await window.codexPulse.updateSettings(patch);
+  render();
 }
