@@ -1,10 +1,11 @@
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, Tray } from "electron";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AppSettings } from "../shared/app-settings.js";
 import { applySettingsPatch, nextRefreshDelayMs, SettingsPatch } from "./settings-actions.js";
 import { loadSettings, saveSettings } from "./settings-storage.js";
-import { createTrayTemplate } from "./tray-menu.js";
+import { createTrayTemplate, createTrayTooltip } from "./tray-menu.js";
 import { UsageController } from "./usage-controller.js";
 import { MockUsageProvider } from "./usage-provider.js";
 import { resolveWindowBounds } from "./window-state.js";
@@ -18,6 +19,8 @@ let refreshTimer: NodeJS.Timeout | undefined;
 let isQuitting = false;
 let settings: AppSettings;
 const windowSize = { width: 336, height: 390 };
+const smokeFileArg = process.argv.find((arg) => arg.startsWith("--codex-pulse-smoke-file="));
+const smokeFile = smokeFileArg?.slice("--codex-pulse-smoke-file=".length);
 
 app.whenReady().then(async () => {
   if (!hasSingleInstanceLock) {
@@ -28,6 +31,10 @@ app.whenReady().then(async () => {
   createWindow();
   createTray();
   scheduleRefresh();
+  if (process.argv.includes("--codex-pulse-smoke")) {
+    if (smokeFile) writeFileSync(smokeFile, "ready", "utf8");
+    setTimeout(quitApp, 250);
+  }
 });
 
 app.on("second-instance", () => {
@@ -90,42 +97,37 @@ function createWindow(): void {
 function createTray(): void {
   if (tray) return;
   tray = new Tray(nativeImage.createFromDataURL(trayIconDataUrl));
-  tray.setToolTip("Codex Pulse Desktop");
-  tray.setContextMenu(Menu.buildFromTemplate(createTrayTemplate({
+  updateTray();
+  tray.on("click", showWindow);
+}
+
+function updateTray(): void {
+  tray?.setToolTip(createTrayTooltip(controller.current));
+  tray?.setContextMenu(Menu.buildFromTemplate(createTrayTemplate(settings, {
     open: showWindow,
     refresh: () => { void pushRefresh(); },
+    toggleAlwaysOnTop: () => { void updateSettings({ alwaysOnTop: !settings.alwaysOnTop }); },
     quit: quitApp
   })));
-  tray.on("click", showWindow);
 }
 
 ipcMain.handle("usage:get", () => controller.current);
 ipcMain.handle("usage:refresh", () => pushRefresh());
 ipcMain.handle("settings:get", () => settings);
-ipcMain.handle("settings:update", (_event, patch: SettingsPatch) => {
-  const previousInterval = settings.refreshIntervalMinutes;
-  settings = applySettingsPatch(settings, patch);
-  mainWindow?.setAlwaysOnTop(settings.alwaysOnTop);
-  void saveSettings(app.getPath("userData"), settings);
-  mainWindow?.webContents.send("settings:update", settings);
-  if (settings.refreshIntervalMinutes !== previousInterval) scheduleRefresh();
-  return settings;
-});
+ipcMain.handle("settings:update", (_event, patch: SettingsPatch) => updateSettings(patch));
 ipcMain.handle("window:minimize", () => mainWindow?.minimize());
 ipcMain.handle("window:hide", () => mainWindow?.hide());
 ipcMain.handle("window:close", () => mainWindow?.hide());
 ipcMain.handle("window:toggleAlwaysOnTop", () => {
   const enabled = !mainWindow?.isAlwaysOnTop();
-  settings = applySettingsPatch(settings, { alwaysOnTop: enabled });
-  mainWindow?.setAlwaysOnTop(settings.alwaysOnTop);
-  void saveSettings(app.getPath("userData"), settings);
-  mainWindow?.webContents.send("settings:update", settings);
+  void updateSettings({ alwaysOnTop: enabled });
   return enabled;
 });
 
 async function pushRefresh() {
   const snapshot = await controller.refresh();
   mainWindow?.webContents.send("usage:update", snapshot);
+  updateTray();
   scheduleRefresh();
   return snapshot;
 }
@@ -153,6 +155,17 @@ function saveWindowPosition(): void {
   if (!bounds) return;
   settings = { ...settings, windowPosition: { x: bounds.x, y: bounds.y } };
   void saveSettings(app.getPath("userData"), settings);
+}
+
+async function updateSettings(patch: SettingsPatch): Promise<AppSettings> {
+  const previousInterval = settings.refreshIntervalMinutes;
+  settings = applySettingsPatch(settings, patch);
+  mainWindow?.setAlwaysOnTop(settings.alwaysOnTop);
+  void saveSettings(app.getPath("userData"), settings);
+  mainWindow?.webContents.send("settings:update", settings);
+  updateTray();
+  if (settings.refreshIntervalMinutes !== previousInterval) scheduleRefresh();
+  return settings;
 }
 
 const trayIconDataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAIklEQVR42mNk+M9Qz0AEYBxVSF+gGnAwMDAw0A0YGBgAAP//AwB6QgIR8e7tVAAAAABJRU5ErkJggg==";

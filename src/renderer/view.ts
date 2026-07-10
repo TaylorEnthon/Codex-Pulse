@@ -30,8 +30,18 @@ export function renderAppHtml(state: RenderState): string {
 }
 
 function renderMain(state: RenderState): string {
-  if (state.settings.collapsed) return "";
+  if (state.settings.collapsed) return renderCollapsed(state.snapshot);
   return renderBody(state.snapshot);
+}
+
+function renderCollapsed(value: CodexUsageSnapshot): string {
+  const percent = bestRemainingPercent(value);
+  return `
+    <main class="collapsed-summary">
+      <strong>${percent === undefined ? "额度不可用" : `剩余 ${percent}%`}</strong>
+      <span>${value.source === "mock" ? "Mock Preview" : escapeHtml(value.source)}</span>
+    </main>
+  `;
 }
 
 function renderSettings(state: RenderState): string {
@@ -68,7 +78,7 @@ function renderSettings(state: RenderState): string {
 function renderBody(value: CodexUsageSnapshot): string {
   const windows = value.windows.length > 0
     ? value.windows.map(renderWindow).join("")
-    : `<p class="empty">${value.status === "loading" ? "正在获取用量..." : "暂无可显示额度窗口"}</p>`;
+    : `<p class="empty">${emptyCopy(value)}</p>`;
 
   return `
     <main class="quota-list">${windows}</main>
@@ -79,6 +89,17 @@ function renderBody(value: CodexUsageSnapshot): string {
       ${value.errorMessage ? `<strong>${escapeHtml(value.errorMessage)}</strong>` : ""}
     </footer>
   `;
+}
+
+function emptyCopy(value: CodexUsageSnapshot): string {
+  if (value.status === "loading") return "正在获取用量...";
+  if (value.status === "stale") return "正在显示上一次成功数据";
+  if (value.status === "error") return "暂时无法获取用量";
+  return "当前没有可展示额度窗口";
+}
+
+function bestRemainingPercent(value: CodexUsageSnapshot): number | undefined {
+  return value.windows.find((window) => typeof window.remainingPercent === "number")?.remainingPercent;
 }
 
 function renderWindow(window: UsageWindow): string {
